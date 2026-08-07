@@ -108,6 +108,46 @@ export async function initDb() {
       FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
       FOREIGN KEY (paid_by_member_id) REFERENCES members(id) ON DELETE CASCADE
     );
+
+    -- Notifications table (#4)
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      group_id TEXT,
+      type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      is_read INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    -- Comments on expenses (#10)
+    CREATE TABLE IF NOT EXISTS comments (
+      id TEXT PRIMARY KEY,
+      expense_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      user_name TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (expense_id) REFERENCES expenses(id) ON DELETE CASCADE,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    -- Expense templates / Quick-add (#15)
+    CREATE TABLE IF NOT EXISTS expense_templates (
+      id TEXT PRIMARY KEY,
+      group_id TEXT NOT NULL,
+      created_by_user_id TEXT NOT NULL,
+      description TEXT NOT NULL,
+      amount REAL NOT NULL,
+      category TEXT NOT NULL,
+      split_type TEXT NOT NULL DEFAULT 'equal',
+      currency TEXT DEFAULT 'INR',
+      use_count INTEGER DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+    );
   `);
   
   // Add status column to settlements_history for anti-fraud confirmation workflow
@@ -135,6 +175,45 @@ export async function initDb() {
   } catch (err) {
     // Safely ignore if column already exists
   }
+
+  // --- NEW MIGRATIONS ---
+
+  // User profile fields (#7)
+  try {
+    await db.exec(`ALTER TABLE users ADD COLUMN avatar_url TEXT;`);
+  } catch (err) { /* column exists */ }
+
+  try {
+    await db.exec(`ALTER TABLE users ADD COLUMN preferred_currency TEXT DEFAULT 'INR';`);
+  } catch (err) { /* column exists */ }
+
+  try {
+    await db.exec(`ALTER TABLE users ADD COLUMN theme TEXT DEFAULT 'dark';`);
+  } catch (err) { /* column exists */ }
+
+  // Per-user salt for secure hashing (#12)
+  try {
+    await db.exec(`ALTER TABLE users ADD COLUMN salt TEXT;`);
+  } catch (err) { /* column exists */ }
+
+  // Session expiry (#12)
+  try {
+    await db.exec(`ALTER TABLE sessions ADD COLUMN expires_at DATETIME;`);
+  } catch (err) { /* column exists */ }
+
+  // Multi-currency on expenses (#2)
+  try {
+    await db.exec(`ALTER TABLE expenses ADD COLUMN currency TEXT DEFAULT 'INR';`);
+  } catch (err) { /* column exists */ }
+
+  try {
+    await db.exec(`ALTER TABLE expenses ADD COLUMN original_amount REAL;`);
+  } catch (err) { /* column exists */ }
+
+  // Group archival (#8)
+  try {
+    await db.exec(`ALTER TABLE groups ADD COLUMN is_archived INTEGER DEFAULT 0;`);
+  } catch (err) { /* column exists */ }
 
   return db;
 }

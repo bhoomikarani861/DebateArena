@@ -22,7 +22,8 @@ function getHeaders(contentType = 'application/json') {
   return headers;
 }
 
-// Authentication API methods
+// --- AUTHENTICATION ---
+
 export async function login(email, password) {
   const response = await fetch(`${API_BASE_URL}/auth/login`, {
     method: 'POST',
@@ -81,9 +82,38 @@ export async function searchUsersByEmail(query) {
   return response.json();
 }
 
-// Group & Expense API methods
-export async function fetchGroups() {
-  const response = await fetch(`${API_BASE_URL}/groups`, {
+// --- USER PROFILE (#7) ---
+
+export async function updateProfile(data) {
+  const response = await fetch(`${API_BASE_URL}/auth/profile`, {
+    method: 'PUT',
+    headers: getHeaders(),
+    body: JSON.stringify(data),
+  });
+  if (!response.ok) {
+    const err = await response.json();
+    throw new Error(err.error || 'Failed to update profile');
+  }
+  return response.json();
+}
+
+export async function changePassword(oldPassword, newPassword) {
+  const response = await fetch(`${API_BASE_URL}/auth/password`, {
+    method: 'PUT',
+    headers: getHeaders(),
+    body: JSON.stringify({ oldPassword, newPassword }),
+  });
+  if (!response.ok) {
+    const err = await response.json();
+    throw new Error(err.error || 'Failed to change password');
+  }
+  return response.json();
+}
+
+// --- GROUPS ---
+
+export async function fetchGroups(archived = false) {
+  const response = await fetch(`${API_BASE_URL}/groups?archived=${archived}`, {
     headers: getHeaders(null)
   });
   if (!response.ok) {
@@ -115,6 +145,72 @@ export async function createGroup(groupData) {
   return response.json();
 }
 
+// --- GROUP MANAGEMENT (#8) ---
+
+export async function editGroup(groupId, data) {
+  const response = await fetch(`${API_BASE_URL}/groups/${groupId}`, {
+    method: 'PUT',
+    headers: getHeaders(),
+    body: JSON.stringify(data),
+  });
+  if (!response.ok) {
+    const err = await response.json();
+    throw new Error(err.error || 'Failed to update group');
+  }
+  return response.json();
+}
+
+export async function deleteGroup(groupId) {
+  const response = await fetch(`${API_BASE_URL}/groups/${groupId}`, {
+    method: 'DELETE',
+    headers: getHeaders(null),
+  });
+  if (!response.ok) {
+    const err = await response.json();
+    throw new Error(err.error || 'Failed to delete group');
+  }
+  return response.json();
+}
+
+export async function leaveGroup(groupId) {
+  const response = await fetch(`${API_BASE_URL}/groups/${groupId}/leave`, {
+    method: 'POST',
+    headers: getHeaders(null),
+  });
+  if (!response.ok) {
+    const err = await response.json();
+    throw new Error(err.error || 'Failed to leave group');
+  }
+  return response.json();
+}
+
+export async function archiveGroup(groupId) {
+  const response = await fetch(`${API_BASE_URL}/groups/${groupId}/archive`, {
+    method: 'PUT',
+    headers: getHeaders(null),
+  });
+  if (!response.ok) {
+    const err = await response.json();
+    throw new Error(err.error || 'Failed to archive group');
+  }
+  return response.json();
+}
+
+export async function addMemberToGroup(groupId, memberData) {
+  const response = await fetch(`${API_BASE_URL}/groups/${groupId}/members`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify(memberData),
+  });
+  if (!response.ok) {
+    const err = await response.json();
+    throw new Error(err.error || 'Failed to add member');
+  }
+  return response.json();
+}
+
+// --- EXPENSES ---
+
 export async function addExpense(groupId, expenseData) {
   const response = await fetch(`${API_BASE_URL}/groups/${groupId}/expenses`, {
     method: 'POST',
@@ -138,6 +234,29 @@ export async function deleteExpense(expenseId) {
   }
   return response.json();
 }
+
+// Filtered Expenses (#9)
+export async function fetchFilteredExpenses(groupId, filters = {}) {
+  const params = new URLSearchParams();
+  if (filters.search) params.set('search', filters.search);
+  if (filters.category && filters.category !== 'All') params.set('category', filters.category);
+  if (filters.dateFrom) params.set('dateFrom', filters.dateFrom);
+  if (filters.dateTo) params.set('dateTo', filters.dateTo);
+  if (filters.minAmount) params.set('minAmount', filters.minAmount);
+  if (filters.maxAmount) params.set('maxAmount', filters.maxAmount);
+  if (filters.sortBy) params.set('sortBy', filters.sortBy);
+  if (filters.sortOrder) params.set('sortOrder', filters.sortOrder);
+
+  const response = await fetch(`${API_BASE_URL}/groups/${groupId}/expenses?${params.toString()}`, {
+    headers: getHeaders(null)
+  });
+  if (!response.ok) {
+    throw new Error('Failed to fetch filtered expenses');
+  }
+  return response.json();
+}
+
+// --- SETTLEMENTS ---
 
 export async function fetchSettlements(groupId) {
   const response = await fetch(`${API_BASE_URL}/groups/${groupId}/settlements`, {
@@ -244,6 +363,126 @@ export async function rejectSettlement(settlementId) {
   });
   if (!response.ok) {
     throw new Error('Failed to reject settlement');
+  }
+  return response.json();
+}
+
+// --- NOTIFICATIONS (#4) ---
+
+export async function fetchNotifications() {
+  const response = await fetch(`${API_BASE_URL}/notifications`, {
+    headers: getHeaders(null)
+  });
+  if (!response.ok) {
+    throw new Error('Failed to fetch notifications');
+  }
+  return response.json();
+}
+
+export async function markNotificationRead(notificationId) {
+  const response = await fetch(`${API_BASE_URL}/notifications/${notificationId}/read`, {
+    method: 'PUT',
+    headers: getHeaders(null)
+  });
+  if (!response.ok) {
+    throw new Error('Failed to mark notification as read');
+  }
+  return response.json();
+}
+
+export async function markAllNotificationsRead() {
+  const response = await fetch(`${API_BASE_URL}/notifications/read-all`, {
+    method: 'PUT',
+    headers: getHeaders(null)
+  });
+  if (!response.ok) {
+    throw new Error('Failed to mark all notifications as read');
+  }
+  return response.json();
+}
+
+// --- COMMENTS (#10) ---
+
+export async function fetchExpenseComments(expenseId) {
+  const response = await fetch(`${API_BASE_URL}/expenses/${expenseId}/comments`, {
+    headers: getHeaders(null)
+  });
+  if (!response.ok) {
+    throw new Error('Failed to fetch comments');
+  }
+  return response.json();
+}
+
+export async function addComment(expenseId, content) {
+  const response = await fetch(`${API_BASE_URL}/expenses/${expenseId}/comments`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify({ content }),
+  });
+  if (!response.ok) {
+    const err = await response.json();
+    throw new Error(err.error || 'Failed to add comment');
+  }
+  return response.json();
+}
+
+// --- EXPENSE TEMPLATES (#15) ---
+
+export async function saveExpenseTemplate(groupId, data) {
+  const response = await fetch(`${API_BASE_URL}/groups/${groupId}/templates`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify(data),
+  });
+  if (!response.ok) {
+    const err = await response.json();
+    throw new Error(err.error || 'Failed to save template');
+  }
+  return response.json();
+}
+
+export async function fetchExpenseTemplates(groupId) {
+  const response = await fetch(`${API_BASE_URL}/groups/${groupId}/templates`, {
+    headers: getHeaders(null)
+  });
+  if (!response.ok) {
+    throw new Error('Failed to fetch expense templates');
+  }
+  return response.json();
+}
+
+export async function deleteExpenseTemplate(templateId) {
+  const response = await fetch(`${API_BASE_URL}/templates/${templateId}`, {
+    method: 'DELETE',
+    headers: getHeaders(null)
+  });
+  if (!response.ok) {
+    throw new Error('Failed to delete template');
+  }
+  return response.json();
+}
+
+export async function useExpenseTemplate(templateId, data) {
+  const response = await fetch(`${API_BASE_URL}/templates/${templateId}/use`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify(data),
+  });
+  if (!response.ok) {
+    const err = await response.json();
+    throw new Error(err.error || 'Failed to use template');
+  }
+  return response.json();
+}
+
+// --- CURRENCY (#2) ---
+
+export async function fetchCurrencies() {
+  const response = await fetch(`${API_BASE_URL}/currencies`, {
+    headers: getHeaders(null)
+  });
+  if (!response.ok) {
+    throw new Error('Failed to fetch currencies');
   }
   return response.json();
 }

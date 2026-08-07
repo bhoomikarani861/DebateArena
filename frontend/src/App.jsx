@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Plus, 
   Users, 
@@ -15,7 +15,10 @@ import {
   IndianRupee,
   History,
   Repeat,
-  RefreshCw
+  RefreshCw,
+  BarChart3,
+  Zap,
+  Settings
 } from 'lucide-react';
 import { 
   fetchGroups, 
@@ -36,8 +39,19 @@ import {
   login,
   register,
   logout,
-  fetchCurrentUser
+  fetchCurrentUser,
+  fetchNotifications,
+  fetchCurrencies
 } from './api';
+import Navbar from './components/Navbar.jsx';
+import NotificationPanel from './components/NotificationPanel.jsx';
+import ProfileSettings from './components/ProfileSettings.jsx';
+import AnalyticsDashboard from './components/AnalyticsDashboard.jsx';
+import ExpenseFilters from './components/ExpenseFilters.jsx';
+import CommentThread from './components/CommentThread.jsx';
+import ExpenseTemplates from './components/ExpenseTemplates.jsx';
+import GroupSettings from './components/GroupSettings.jsx';
+import { useSocket } from './useSocket.js';
 
 // Donut Chart Component
 function DonutChart({ data }) {
@@ -259,6 +273,15 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
 
+  // New Feature States
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [currencies, setCurrencies] = useState([]);
+  const [expCurrency, setExpCurrency] = useState('INR');
+  const [theme, setTheme] = useState(localStorage.getItem('theme') || 'dark');
+  const [expenseFilters, setExpenseFilters] = useState({ search: '', category: 'All', dateFrom: '', dateTo: '', minAmount: '', maxAmount: '', sortBy: 'date', sortOrder: 'desc' });
+
   // Modals Toggle
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
   const [isAddExpenseOpen, setIsAddExpenseOpen] = useState(false);
@@ -292,6 +315,41 @@ export default function App() {
     return d.toISOString().split('T')[0];
   });
 
+  // Theme effect
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('theme', theme);
+  }, [theme]);
+
+  const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');
+
+  // Load notifications
+  const loadNotifications = useCallback(async () => {
+    try {
+      const data = await fetchNotifications();
+      setNotifications(data.notifications || []);
+      setUnreadCount(data.unreadCount || 0);
+    } catch (err) { /* silent */ }
+  }, []);
+
+  // Load currencies
+  useEffect(() => {
+    fetchCurrencies().then(setCurrencies).catch(() => {});
+  }, []);
+
+  // WebSocket for real-time updates (#14)
+  const handleSocketRefresh = useCallback(() => {
+    if (currentView.name === 'group-details' && currentView.groupId) {
+      loadGroupDetails(currentView.groupId);
+    }
+    loadNotifications();
+  }, [currentView]);
+
+  useSocket(
+    currentView.name === 'group-details' ? currentView.groupId : null,
+    handleSocketRefresh
+  );
+
   // Initial Load: Verify Token and Load Profile
   useEffect(() => {
     const token = localStorage.getItem('token');
@@ -300,6 +358,7 @@ export default function App() {
       fetchCurrentUser()
         .then(data => {
           setCurrentUser(data.user);
+          if (data.user?.theme) setTheme(data.user.theme);
           return fetchGroups();
         })
         .then(groupsData => {
@@ -307,6 +366,7 @@ export default function App() {
             setGroups(groupsData);
           }
           setError(null);
+          loadNotifications();
         })
         .catch(err => {
           console.error('Session verification failed:', err);
@@ -318,6 +378,13 @@ export default function App() {
         });
     }
   }, []);
+
+  // Poll notifications every 30 seconds
+  useEffect(() => {
+    if (!currentUser) return;
+    const interval = setInterval(loadNotifications, 30000);
+    return () => clearInterval(interval);
+  }, [currentUser, loadNotifications]);
 
   const loadGroups = async () => {
     setLoading(true);
@@ -596,6 +663,7 @@ export default function App() {
         category: expCategory,
         splitType: expSplitType,
         date: expDate,
+        currency: expCurrency,
         splits: calculatedSplits
       });
       setIsAddExpenseOpen(false);
@@ -863,28 +931,26 @@ export default function App() {
   return (
     <div>
       {/* Top Navbar */}
-      <nav className="glass" style={{ borderBottom: '1px solid var(--border-color)', padding: '1rem 2rem', position: 'sticky', top: 0, zIndex: 100 }}>
-        <div style={{ maxWidth: '1200px', margin: '0 auto', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', cursor: 'pointer' }} onClick={handleBackToDashboard}>
-            <div style={{ background: 'linear-gradient(135deg, var(--primary) 0%, var(--secondary) 100%)', width: '36px', height: '36px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Sparkles size={18} color="#fff" />
-            </div>
-            <span style={{ fontSize: '1.25rem', fontWeight: 800, background: 'linear-gradient(135deg, #fff 30%, #a5b4fc 100%)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>FairSplit</span>
-          </div>
-          <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginRight: '0.5rem' }}>
-              Hello, <strong style={{ color: 'var(--text-primary)' }}>{currentUser.name}</strong>
-            </span>
-            <button className="btn btn-secondary" style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }} onClick={() => currentView.name === 'group-details' ? loadGroupDetails(currentView.groupId) : loadGroups()}>
-              <RefreshCw size={12} />
-              Sync
-            </button>
-            <button className="btn btn-secondary" style={{ padding: '0.35rem 0.75rem', fontSize: '0.8rem', color: 'var(--danger)', borderColor: 'rgba(244,63,94,0.1)' }} onClick={handleLogout}>
-              Logout
-            </button>
-          </div>
-        </div>
-      </nav>
+      <Navbar
+        currentUser={currentUser}
+        onLogout={handleLogout}
+        onViewProfile={() => setCurrentView({ name: 'profile' })}
+        onViewArchived={() => { setCurrentView({ name: 'archived' }); fetchGroups(true).then(setGroups).catch(() => {}); }}
+        notificationCount={unreadCount}
+        onToggleNotifications={() => { setShowNotifications(true); loadNotifications(); }}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
+
+      {/* Notification Panel */}
+      {showNotifications && (
+        <NotificationPanel
+          notifications={notifications}
+          unreadCount={unreadCount}
+          onClose={() => setShowNotifications(false)}
+          onRefresh={loadNotifications}
+        />
+      )}
 
       {/* Main Container */}
       <main className="container">
@@ -903,6 +969,39 @@ export default function App() {
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '4rem 0', gap: '1rem' }}>
             <div style={{ border: '3px solid rgba(255,255,255,0.05)', borderTop: '3px solid var(--primary)', borderRadius: '50%', width: '40px', height: '40px', animation: 'spin 1s linear infinite' }}></div>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Fetching data...</p>
+          </div>
+        )}
+
+        {/* PROFILE VIEW (#7) */}
+        {!loading && currentView.name === 'profile' && (
+          <ProfileSettings
+            currentUser={currentUser}
+            onUserUpdate={(user) => setCurrentUser(user)}
+            onBack={() => { setCurrentView({ name: 'dashboard' }); loadGroups(); }}
+            currencies={currencies}
+          />
+        )}
+
+        {/* ARCHIVED GROUPS VIEW (#8) */}
+        {!loading && currentView.name === 'archived' && (
+          <div>
+            <button onClick={() => { setCurrentView({ name: 'dashboard' }); loadGroups(); }} className="back-link" style={{ cursor: 'pointer', background: 'none', border: 'none', color: 'var(--text-secondary)' }}>← Back to Dashboard</button>
+            <h2 style={{ fontSize: '1.5rem', marginBottom: '1.25rem' }}><span className="gradient-text">Archived Groups</span></h2>
+            {groups.length === 0 ? (
+              <div className="glass card" style={{ textAlign: 'center', padding: '3rem' }}>
+                <p style={{ color: 'var(--text-muted)' }}>No archived groups.</p>
+              </div>
+            ) : (
+              <div className="grid-cols-3">
+                {groups.map(g => (
+                  <div key={g.id} className="glass-interactive card" onClick={() => handleGroupClick(g.id)} style={{ cursor: 'pointer', opacity: 0.7 }}>
+                    <h3>{g.name}</h3>
+                    <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{g.description || 'No description'}</p>
+                    <span className="badge badge-warning" style={{ marginTop: '0.75rem' }}>Archived</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -1014,18 +1113,27 @@ export default function App() {
             </div>
 
             {/* Tabs Selector */}
-            <div className="tabs">
+            <div className="tabs" style={{ overflowX: 'auto' }}>
               <button className={`tab-btn ${activeTab === 'expenses' ? 'active' : ''}`} onClick={() => setActiveTab('expenses')}>
                 Expenses & Recurrence
               </button>
               <button className={`tab-btn ${activeTab === 'settlement' ? 'active' : ''}`} onClick={() => setActiveTab('settlement')}>
-                Balances & Cash Flow Graph
+                Balances & Cash Flow
               </button>
               <button className={`tab-btn ${activeTab === 'insights' ? 'active' : ''}`} onClick={() => setActiveTab('insights')}>
-                Fairness & Insights ({insights.alerts.length})
+                Fairness ({insights.alerts.length})
+              </button>
+              <button className={`tab-btn ${activeTab === 'analytics' ? 'active' : ''}`} onClick={() => setActiveTab('analytics')}>
+                <BarChart3 size={12} style={{ marginRight: '0.25rem' }} /> Analytics
+              </button>
+              <button className={`tab-btn ${activeTab === 'templates' ? 'active' : ''}`} onClick={() => setActiveTab('templates')}>
+                <Zap size={12} style={{ marginRight: '0.25rem' }} /> Templates
               </button>
               <button className={`tab-btn ${activeTab === 'activity' ? 'active' : ''}`} onClick={() => setActiveTab('activity')}>
-                Audit Activity Log ({activities.length})
+                Activity ({activities.length})
+              </button>
+              <button className={`tab-btn ${activeTab === 'group-settings' ? 'active' : ''}`} onClick={() => setActiveTab('group-settings')}>
+                <Settings size={12} style={{ marginRight: '0.25rem' }} /> Settings
               </button>
             </div>
 
@@ -1035,35 +1143,18 @@ export default function App() {
                 
                 {/* Left side: Expenses list */}
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '1rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
                     <h3 style={{ fontSize: '1.1rem', fontWeight: 600, marginBottom: 0 }}>Group Expenses</h3>
-                    
-                    {groupDetails.expenses.length > 0 && (
-                      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                        <input 
-                          type="text" 
-                          className="form-input" 
-                          style={{ width: '180px', padding: '0.35rem 0.65rem', fontSize: '0.8rem' }}
-                          placeholder="Search expenses..."
-                          value={searchQuery}
-                          onChange={(e) => setSearchQuery(e.target.value)}
-                        />
-                        <select 
-                          className="form-select"
-                          style={{ width: '120px', padding: '0.35rem 0.65rem', fontSize: '0.8rem' }}
-                          value={categoryFilter}
-                          onChange={(e) => setCategoryFilter(e.target.value)}
-                        >
-                          <option value="All">All Categories</option>
-                          <option value="Food">Food</option>
-                          <option value="Travel">Travel</option>
-                          <option value="Utilities">Utilities</option>
-                          <option value="Entertainment">Entertainment</option>
-                          <option value="Other">Other</option>
-                        </select>
-                      </div>
-                    )}
                   </div>
+
+                  {/* Search and Filters Toolbar (#9) */}
+                  {groupDetails.expenses.length > 0 && (
+                    <ExpenseFilters
+                      filters={expenseFilters}
+                      onFilterChange={setExpenseFilters}
+                      onReset={() => setExpenseFilters({ search: '', category: 'All', dateFrom: '', dateTo: '', minAmount: '', maxAmount: '', sortBy: 'date', sortOrder: 'desc' })}
+                    />
+                  )}
 
                   {groupDetails.expenses.length === 0 ? (
                     <div className="glass" style={{ borderRadius: 'var(--radius-lg)', padding: '4rem 2rem', textAlign: 'center' }}>
@@ -1074,17 +1165,39 @@ export default function App() {
                       </button>
                     </div>
                   ) : (() => {
-                    const filteredExpenses = groupDetails.expenses.filter(expense => {
-                      const matchesSearch = expense.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                                            expense.paid_by_name.toLowerCase().includes(searchQuery.toLowerCase());
-                      const matchesCategory = categoryFilter === 'All' || expense.category === categoryFilter;
-                      return matchesSearch && matchesCategory;
+                    const { search, category, dateFrom, dateTo, minAmount, maxAmount, sortBy, sortOrder } = expenseFilters;
+                    
+                    let filteredExpenses = groupDetails.expenses.filter(expense => {
+                      if (search) {
+                        const q = search.toLowerCase();
+                        const matchDesc = expense.description.toLowerCase().includes(q);
+                        const matchPayer = expense.paid_by_name?.toLowerCase().includes(q);
+                        if (!matchDesc && !matchPayer) return false;
+                      }
+                      if (category && category !== 'All' && expense.category !== category) return false;
+                      if (dateFrom && expense.date < dateFrom) return false;
+                      if (dateTo && expense.date > dateTo) return false;
+                      if (minAmount && expense.amount < parseFloat(minAmount)) return false;
+                      if (maxAmount && expense.amount > parseFloat(maxAmount)) return false;
+                      return true;
+                    });
+
+                    // Sorting
+                    filteredExpenses.sort((a, b) => {
+                      let valA = a[sortBy] || a.date;
+                      let valB = b[sortBy] || b.date;
+                      if (typeof valA === 'string') valA = valA.toLowerCase();
+                      if (typeof valB === 'string') valB = valB.toLowerCase();
+                      if (valA < valB) return sortOrder === 'asc' ? -1 : 1;
+                      if (valA > valB) return sortOrder === 'asc' ? 1 : -1;
+                      return 0;
                     });
                     
                     if (filteredExpenses.length === 0) {
                       return (
                         <div className="glass" style={{ borderRadius: 'var(--radius-lg)', padding: '3rem 1.5rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
-                          <p style={{ fontSize: '0.9rem' }}>No expenses match your filter criteria.</p>
+                          <p style={{ fontSize: '0.9rem' }}>No expenses match your search & filter criteria.</p>
+                          <button className="btn btn-secondary" style={{ marginTop: '0.75rem', fontSize: '0.8rem' }} onClick={() => setExpenseFilters({ search: '', category: 'All', dateFrom: '', dateTo: '', minAmount: '', maxAmount: '', sortBy: 'date', sortOrder: 'desc' })}>Clear Filters</button>
                         </div>
                       );
                     }
@@ -1128,6 +1241,10 @@ export default function App() {
                               
                               <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
                                 <span style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                                  {expense.currency && expense.currency !== 'INR' && expense.original_amount
+                                    ? <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginRight: '0.35rem' }}>{expense.currency} {expense.original_amount.toFixed(2)} ≈</span>
+                                    : null
+                                  }
                                   ₹{expense.amount.toFixed(2)}
                                 </span>
                                 <button 
@@ -1138,6 +1255,8 @@ export default function App() {
                                   <Trash2 size={14} />
                                 </button>
                               </div>
+                              {/* Comment Thread (#10) */}
+                              <CommentThread expenseId={expense.id} currentUser={currentUser} />
                             </div>
                           );
                         })}
@@ -1197,6 +1316,31 @@ export default function App() {
                 </div>
 
               </div>
+            )}
+
+            {/* TAB CONTENT: ANALYTICS (#3) */}
+            {activeTab === 'analytics' && (
+              <AnalyticsDashboard insights={insights} members={groupDetails.members} />
+            )}
+
+            {/* TAB CONTENT: EXPENSE TEMPLATES (#15) */}
+            {activeTab === 'templates' && (
+              <ExpenseTemplates
+                groupId={groupDetails.id}
+                members={groupDetails.members}
+                onExpenseCreated={() => loadGroupDetails(groupDetails.id)}
+              />
+            )}
+
+            {/* TAB CONTENT: GROUP SETTINGS (#8) */}
+            {activeTab === 'group-settings' && (
+              <GroupSettings
+                group={groupDetails}
+                currentUser={currentUser}
+                onGroupUpdated={() => loadGroupDetails(groupDetails.id)}
+                onGroupDeleted={handleBackToDashboard}
+                onGroupLeft={handleBackToDashboard}
+              />
             )}
 
             {/* TAB CONTENT: SETTLEMENTS & CASH FLOW GRAPH */}
@@ -1618,7 +1762,7 @@ export default function App() {
             </h3>
             
             <form onSubmit={handleAddExpenseSubmit}>
-              <div className="grid-cols-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
+              <div className="grid-cols-2" style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr 1fr', gap: '0.75rem', marginBottom: '1rem' }}>
                 <div className="form-group" style={{ marginBottom: 0 }}>
                   <label className="form-label">Description</label>
                   <input 
@@ -1632,21 +1776,30 @@ export default function App() {
                 </div>
                 
                 <div className="form-group" style={{ marginBottom: 0 }}>
-                  <label className="form-label">Amount (₹)</label>
-                  <div style={{ position: 'relative' }}>
-                    <IndianRupee size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                    <input 
-                      type="number" 
-                      step="0.01" 
-                      min="0.01"
-                      className="form-input" 
-                      placeholder="0.00"
-                      style={{ paddingLeft: '2rem' }}
-                      value={expAmount}
-                      onChange={(e) => setExpAmount(e.target.value)}
-                      required 
-                    />
-                  </div>
+                  <label className="form-label">Currency</label>
+                  <select 
+                    className="form-select"
+                    value={expCurrency}
+                    onChange={(e) => setExpCurrency(e.target.value)}
+                  >
+                    {(currencies || []).map(c => (
+                      <option key={c.code} value={c.code}>{c.symbol} {c.code}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Amount</label>
+                  <input 
+                    type="number" 
+                    step="0.01" 
+                    min="0.01"
+                    className="form-input" 
+                    placeholder="0.00"
+                    value={expAmount}
+                    onChange={(e) => setExpAmount(e.target.value)}
+                    required 
+                  />
                 </div>
               </div>
 
