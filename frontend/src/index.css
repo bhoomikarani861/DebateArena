@@ -612,3 +612,66 @@ p {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.1); }
 }
+
+/* Prompt Chips & In-App Chat Utilities (#16) */
+.prompt-chip:hover {
+  background: rgba(99, 102, 241, 0.15) !important;
+  border-color: rgba(99, 102, 241, 0.4) !important;
+  transform: translateY(-1px);
+}
+
+/* Print Styles for Trip Report (#17) */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #printable-trip-report,
+  #printable-trip-report * {
+    visibility: visible;
+  }
+  #printable-trip-report {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    margin: 0;
+    padding: 24px !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-size: 10pt !important;
+  }
+  .no-print,
+  .modal-overlay,
+  .navbar,
+  header {
+    display: none !important;
+  }
+  .trip-report-modal {
+    box-shadow: none !important;
+    border: none !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    background: #ffffff !important;
+  }
+  #printable-trip-report h1,
+  #printable-trip-report h2,
+  #printable-trip-report h3,
+  #printable-trip-report h4,
+  #printable-trip-report strong,
+  #printable-trip-report div,
+  #printable-trip-report span {
+    color: #0f172a !important;
+  }
+  #printable-trip-report table {
+    border: 1px solid #cbd5e1 !important;
+  }
+  #printable-trip-report table th {
+    background: #f1f5f9 !important;
+    color: #0f172a !important;
+    border-bottom: 2px solid #cbd5e1 !important;
+  }
+  #printable-trip-report table td {
+    border-bottom: 1px solid #e2e8f0 !important;
+    color: #334155 !important;
+  }
+}

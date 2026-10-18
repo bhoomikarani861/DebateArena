@@ -10,6 +10,7 @@ import { runFairnessCheck } from './fairnessCheck.js';
 import { convertCurrency, getSupportedCurrencies, getCurrencySymbol } from './currencyService.js';
 import { notifyGroupMembers, getUserNotifications, markAsRead, markAllAsRead } from './notificationService.js';
 import { sendExpenseNotification, sendSettlementNotification } from './emailService.js';
+import { shouldTriggerBot, generateBotResponse } from './botService.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -1537,6 +1538,327 @@ app.post('/api/templates/:id/use', requireAuth, async (req, res) => {
     await db.run('ROLLBACK');
     console.error('Error using template:', err);
     res.status(500).json({ error: 'Failed to create expense from template.' });
+  }
+});
+
+// --- GROUP MESSAGES & IN-APP CHAT WITH FAIRBOT (#16) ---
+
+app.get('/api/groups/:id/messages', requireAuth, async (req, res) => {
+  const groupId = req.params.id;
+  const db = await getDb();
+  
+  try {
+    const rawMessages = await db.all(`
+      SELECT gm.*, e.description AS tagged_expense_desc, e.amount AS tagged_expense_amount
+      FROM group_messages gm
+      LEFT JOIN expenses e ON gm.tagged_expense_id = e.id
+      WHERE gm.group_id = ?
+      ORDER BY gm.created_at ASC
+    `, [groupId]);
+
+    const messages = rawMessages.map(msg => {
+      let created_at = msg.created_at;
+      if (created_at && typeof created_at === 'string' && !created_at.includes('T') && !created_at.endsWith('Z')) {
+        created_at = created_at.replace(' ', 'T') + 'Z';
+      }
+      return { ...msg, created_at };
+    });
+
+    res.json(messages);
+  } catch (err) {
+    console.error('Error fetching group messages:', err);
+    res.status(500).json({ error: 'Failed to fetch group messages.' });
+  }
+});
+
+app.post('/api/groups/:id/messages', requireAuth, async (req, res) => {
+  const groupId = req.params.id;
+  const { content, taggedExpenseId, isDirectBot } = req.body;
+  
+  if (!content || !content.trim()) {
+    return res.status(400).json({ error: 'Message content cannot be empty.' });
+  }
+  
+  const db = await getDb();
+  
+  try {
+    const cleanContent = sanitize(content).trim();
+    const messageId = crypto.randomUUID();
+    const senderName = req.user.name || 'Member';
+    
+    const nowIso = new Date().toISOString();
+    await db.run(
+      `INSERT INTO group_messages (id, group_id, user_id, sender_name, content, is_bot, tagged_expense_id, created_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+      [messageId, groupId, req.user.id, senderName, cleanContent, taggedExpenseId || null, nowIso]
+    );
+    
+    const createdMsg = await db.get(`
+      SELECT gm.*, e.description AS tagged_expense_desc, e.amount AS tagged_expense_amount
+      FROM group_messages gm
+      LEFT JOIN expenses e ON gm.tagged_expense_id = e.id
+      WHERE gm.id = ?
+    `, [messageId]);
+    
+    // Broadcast user message via WebSocket
+    emitToGroup(groupId, 'chat:message', createdMsg);
+    
+    // Check if FairBot should respond
+    let botMsg = null;
+    if (shouldTriggerBot(cleanContent, Boolean(isDirectBot))) {
+      const botResponseText = await generateBotResponse(db, groupId, cleanContent, req.user);
+      const botMessageId = crypto.randomUUID();
+      const botNowIso = new Date().toISOString();
+      
+      await db.run(
+        `INSERT INTO group_messages (id, group_id, user_id, sender_name, content, is_bot, tagged_expense_id, created_at)
+         VALUES (?, ?, NULL, 'FairBot 🤖', ?, 1, NULL, ?)`,
+        [botMessageId, groupId, botResponseText, botNowIso]
+      );
+      
+      botMsg = await db.get('SELECT * FROM group_messages WHERE id = ?', [botMessageId]);
+      
+      // Broadcast FairBot reply via WebSocket
+      emitToGroup(groupId, 'chat:message', botMsg);
+    }
+    
+    res.status(201).json({
+      message: createdMsg,
+      botReply: botMsg
+    });
+  } catch (err) {
+    console.error('Error sending group message:', err);
+    res.status(500).json({ error: 'Failed to send message.' });
+  }
+});
+
+app.delete('/api/groups/:id/messages/:messageId', requireAuth, async (req, res) => {
+  const { id: groupId, messageId } = req.params;
+  const db = await getDb();
+  
+  try {
+    const msg = await db.get('SELECT * FROM group_messages WHERE id = ? AND group_id = ?', [messageId, groupId]);
+    if (!msg) {
+      return res.status(404).json({ error: 'Message not found.' });
+    }
+    
+    // Only the message sender or group creator can delete non-bot messages
+    if (msg.user_id !== req.user.id && !msg.is_bot) {
+      return res.status(403).json({ error: 'You can only delete your own messages.' });
+    }
+    
+    await db.run('DELETE FROM group_messages WHERE id = ?', [messageId]);
+    emitToGroup(groupId, 'chat:deleted', { messageId, groupId });
+    
+    res.json({ message: 'Message deleted successfully.' });
+  } catch (err) {
+    console.error('Error deleting message:', err);
+    res.status(500).json({ error: 'Failed to delete message.' });
+  }
+});
+
+// --- TRIP REPORT CSV EXPORT (#17) ---
+
+app.get('/api/groups/:id/export/csv', requireAuth, async (req, res) => {
+  const groupId = req.params.id;
+  const db = await getDb();
+
+  try {
+    const group = await db.get('SELECT * FROM groups WHERE id = ?', [groupId]);
+    if (!group) {
+      return res.status(404).json({ error: 'Group not found.' });
+    }
+
+    const members = await db.all('SELECT * FROM members WHERE group_id = ?', [groupId]);
+    const expenses = await db.all(`
+      SELECT e.*, m.name AS paid_by_name
+      FROM expenses e
+      JOIN members m ON e.paid_by_member_id = m.id
+      WHERE e.group_id = ?
+      ORDER BY e.date ASC, e.created_at ASC
+    `, [groupId]);
+
+    const splits = await db.all(`
+      SELECT es.*, m.name AS member_name
+      FROM expense_splits es
+      JOIN expenses e ON es.expense_id = e.id
+      JOIN members m ON es.member_id = m.id
+      WHERE e.group_id = ?
+    `, [groupId]);
+
+    const settlementHistory = await db.all(`
+      SELECT s.*, m1.name AS from_name, m2.name AS to_name
+      FROM settlements_history s
+      LEFT JOIN members m1 ON s.from_member_id = m1.id
+      LEFT JOIN members m2 ON s.to_member_id = m2.id
+      WHERE s.group_id = ?
+      ORDER BY s.date ASC
+    `, [groupId]);
+
+    // Compute individual member balances
+    const balanceMap = {};
+    members.forEach(m => {
+      balanceMap[m.id] = { memberId: m.id, name: m.name, paid: 0, owed: 0, balance: 0 };
+    });
+
+    expenses.forEach(e => {
+      if (balanceMap[e.paid_by_member_id]) {
+        balanceMap[e.paid_by_member_id].paid += e.amount;
+      }
+    });
+
+    splits.forEach(s => {
+      if (balanceMap[s.member_id]) {
+        balanceMap[s.member_id].owed += s.amount;
+      }
+    });
+
+    const balances = Object.values(balanceMap).map(m => {
+      m.balance = m.paid - m.owed;
+      return m;
+    });
+
+    settlementHistory.forEach(s => {
+      if (s.status === 'approved') {
+        const debtor = balances.find(b => b.memberId === s.from_member_id);
+        const creditor = balances.find(b => b.memberId === s.to_member_id);
+        if (debtor) debtor.balance += s.amount;
+        if (creditor) creditor.balance -= s.amount;
+      }
+    });
+
+    const balancesClone = balances.map(b => ({ ...b }));
+    const settlements = simplifyDebts(balancesClone);
+
+    const escapeCsv = (val) => {
+      if (val === null || val === undefined) return '""';
+      const str = String(val).replace(/"/g, '""');
+      return `"${str}"`;
+    };
+
+    let csv = '\uFEFF'; // UTF-8 BOM for Excel compatibility
+
+    // Header Metadata
+    csv += `${escapeCsv('FairSplit - Trip & Group Expense Report')}\r\n`;
+    csv += `${escapeCsv('Group Name')},${escapeCsv(group.name)}\r\n`;
+    csv += `${escapeCsv('Description')},${escapeCsv(group.description || 'N/A')}\r\n`;
+    csv += `${escapeCsv('Generated At')},${escapeCsv(new Date().toLocaleString())}\r\n`;
+    csv += `${escapeCsv('Total Expenses')},${escapeCsv(expenses.reduce((sum, e) => sum + e.amount, 0).toFixed(2))}\r\n`;
+    csv += `\r\n`;
+
+    // Section 1: Itemized Expenses
+    csv += `${escapeCsv('--- 1. ITEMIZED EXPENSES ---')}\r\n`;
+    csv += [
+      escapeCsv('Date'),
+      escapeCsv('Description'),
+      escapeCsv('Category'),
+      escapeCsv('Paid By'),
+      escapeCsv('Amount'),
+      escapeCsv('Currency'),
+      escapeCsv('Split Type'),
+      escapeCsv('Splits (Member: Share)')
+    ].join(',') + '\r\n';
+
+    expenses.forEach(e => {
+      const expSplits = splits.filter(s => s.expense_id === e.id);
+      const splitStr = expSplits.map(s => `${s.member_name}: ₹${s.amount.toFixed(2)}`).join(' | ');
+
+      csv += [
+        escapeCsv(e.date),
+        escapeCsv(e.description),
+        escapeCsv(e.category),
+        escapeCsv(e.paid_by_name),
+        escapeCsv(e.amount.toFixed(2)),
+        escapeCsv(e.currency || 'INR'),
+        escapeCsv(e.split_type),
+        escapeCsv(splitStr)
+      ].join(',') + '\r\n';
+    });
+
+    csv += `\r\n`;
+
+    // Section 2: Member Balances
+    csv += `${escapeCsv('--- 2. MEMBER BALANCES SUMMARY ---')}\r\n`;
+    csv += [
+      escapeCsv('Member Name'),
+      escapeCsv('Total Paid (₹)'),
+      escapeCsv('Total Owed (₹)'),
+      escapeCsv('Net Balance (₹)'),
+      escapeCsv('Settlement Status')
+    ].join(',') + '\r\n';
+
+    balances.forEach(b => {
+      const status = b.balance > 0.01 
+        ? 'Will Receive Money' 
+        : b.balance < -0.01 
+          ? 'Needs to Pay Money' 
+          : 'Settled Up';
+      csv += [
+        escapeCsv(b.name),
+        escapeCsv(b.paid.toFixed(2)),
+        escapeCsv(b.owed.toFixed(2)),
+        escapeCsv((b.balance >= 0 ? '+' : '') + b.balance.toFixed(2)),
+        escapeCsv(status)
+      ].join(',') + '\r\n';
+    });
+
+    csv += `\r\n`;
+
+    // Section 3: Recommended Settle-Up Transfers
+    csv += `${escapeCsv('--- 3. RECOMMENDED MIN-CASH-FLOW SETTLEMENTS ---')}\r\n`;
+    csv += [
+      escapeCsv('Debtor (From)'),
+      escapeCsv('Creditor (To)'),
+      escapeCsv('Amount to Transfer (₹)'),
+      escapeCsv('Action Note')
+    ].join(',') + '\r\n';
+
+    if (settlements.length === 0) {
+      csv += `${escapeCsv('All members are currently settled up!')},,,` + '\r\n';
+    } else {
+      settlements.forEach(s => {
+        csv += [
+          escapeCsv(s.fromName || s.from),
+          escapeCsv(s.toName || s.to),
+          escapeCsv(s.amount.toFixed(2)),
+          escapeCsv(`${s.fromName || s.from} pays ${s.toName || s.to} ₹${s.amount.toFixed(2)} to clear debt`)
+        ].join(',') + '\r\n';
+      });
+    }
+
+    csv += `\r\n`;
+
+    // Section 4: Settlement History
+    csv += `${escapeCsv('--- 4. SETTLEMENT PAYMENT HISTORY ---')}\r\n`;
+    csv += [
+      escapeCsv('Date'),
+      escapeCsv('From (Sender)'),
+      escapeCsv('To (Receiver)'),
+      escapeCsv('Amount (₹)'),
+      escapeCsv('Status')
+    ].join(',') + '\r\n';
+
+    if (settlementHistory.length === 0) {
+      csv += `${escapeCsv('No settlements recorded yet.')},,,,` + '\r\n';
+    } else {
+      settlementHistory.forEach(s => {
+        csv += [
+          escapeCsv(s.date),
+          escapeCsv(s.from_name || 'Member'),
+          escapeCsv(s.to_name || 'Member'),
+          escapeCsv(parseFloat(s.amount).toFixed(2)),
+          escapeCsv(s.status || 'approved')
+        ].join(',') + '\r\n';
+      });
+    }
+
+    const sanitizedFilename = (group.name || 'Group').replace(/[^a-zA-Z0-9_-]/g, '_');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="FairSplit_${sanitizedFilename}_Report.csv"`);
+    res.send(csv);
+  } catch (err) {
+    console.error('Error exporting group CSV:', err);
+    res.status(500).json({ error: 'Failed to export group report as CSV.' });
   }
 });
 

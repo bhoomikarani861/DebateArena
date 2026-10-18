@@ -18,7 +18,10 @@ import {
   RefreshCw,
   BarChart3,
   Zap,
-  Settings
+  Settings,
+  MessageSquare,
+  FileText,
+  Bot
 } from 'lucide-react';
 import { 
   fetchGroups, 
@@ -51,6 +54,8 @@ import ExpenseFilters from './components/ExpenseFilters.jsx';
 import CommentThread from './components/CommentThread.jsx';
 import ExpenseTemplates from './components/ExpenseTemplates.jsx';
 import GroupSettings from './components/GroupSettings.jsx';
+import GroupChat from './components/GroupChat.jsx';
+import TripReportModal from './components/TripReportModal.jsx';
 import { useSocket } from './useSocket.js';
 
 // Donut Chart Component
@@ -286,6 +291,7 @@ export default function App() {
   const [isCreateGroupOpen, setIsCreateGroupOpen] = useState(false);
   const [isAddExpenseOpen, setIsAddExpenseOpen] = useState(false);
   const [isAddRecurringOpen, setIsAddRecurringOpen] = useState(false);
+  const [isTripReportOpen, setIsTripReportOpen] = useState(false);
 
   // Create Group Form Fields
   const [groupName, setGroupName] = useState('');
@@ -345,7 +351,7 @@ export default function App() {
     loadNotifications();
   }, [currentView]);
 
-  useSocket(
+  const { socket } = useSocket(
     currentView.name === 'group-details' ? currentView.groupId : null,
     handleSocketRefresh
   );
@@ -1100,7 +1106,11 @@ export default function App() {
                 </div>
               </div>
               
-              <div style={{ display: 'flex', gap: '0.75rem', marginTop: 'auto' }}>
+              <div style={{ display: 'flex', gap: '0.75rem', marginTop: 'auto', flexWrap: 'wrap' }}>
+                <button className="btn btn-secondary" onClick={() => setIsTripReportOpen(true)}>
+                  <FileText size={14} />
+                  Trip Report (PDF / CSV)
+                </button>
                 <button className="btn btn-secondary" onClick={() => setIsAddRecurringOpen(true)}>
                   <Repeat size={14} />
                   Set Recurring Bill
@@ -1116,6 +1126,25 @@ export default function App() {
             <div className="tabs" style={{ overflowX: 'auto' }}>
               <button className={`tab-btn ${activeTab === 'expenses' ? 'active' : ''}`} onClick={() => setActiveTab('expenses')}>
                 Expenses & Recurrence
+              </button>
+              <button 
+                className={`tab-btn ${activeTab === 'chat' ? 'active' : ''}`} 
+                onClick={() => setActiveTab('chat')}
+                style={{ display: 'inline-flex', alignItems: 'center' }}
+              >
+                <Bot size={14} style={{ marginRight: '0.35rem', color: '#c084fc' }} /> 
+                Group Chat & FairBot
+                <span style={{ 
+                  marginLeft: '0.4rem', 
+                  background: 'linear-gradient(135deg, #a855f7, #6366f1)', 
+                  color: '#fff', 
+                  fontSize: '0.65rem', 
+                  fontWeight: 800, 
+                  padding: '0.1rem 0.45rem', 
+                  borderRadius: '10px' 
+                }}>
+                  BOT
+                </span>
               </button>
               <button className={`tab-btn ${activeTab === 'settlement' ? 'active' : ''}`} onClick={() => setActiveTab('settlement')}>
                 Balances & Cash Flow
@@ -1316,6 +1345,17 @@ export default function App() {
                 </div>
 
               </div>
+            )}
+
+            {/* TAB CONTENT: GROUP CHAT & FAIRBOT (#16) */}
+            {activeTab === 'chat' && (
+              <GroupChat
+                groupId={groupDetails.id}
+                groupName={groupDetails.name}
+                currentUser={currentUser}
+                expenses={groupDetails.expenses}
+                socket={socket}
+              />
             )}
 
             {/* TAB CONTENT: ANALYTICS (#3) */}
@@ -2066,6 +2106,59 @@ export default function App() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Trip Report Modal (#17) */}
+      {isTripReportOpen && groupDetails && (
+        <TripReportModal
+          isOpen={isTripReportOpen}
+          onClose={() => setIsTripReportOpen(false)}
+          group={groupDetails}
+          expenses={groupDetails.expenses}
+          members={groupDetails.members}
+          settlements={settlements}
+          insights={insights}
+          settlementHistory={settlementHistory}
+          currentUser={currentUser}
+        />
+      )}
+
+      {/* Floating FairBot Quick Launcher (Bottom Right) */}
+      {currentUser && currentView.name === 'group-details' && activeTab !== 'chat' && (
+        <button
+          onClick={() => setActiveTab('chat')}
+          style={{
+            position: 'fixed',
+            bottom: '24px',
+            right: '24px',
+            background: 'linear-gradient(135deg, #a855f7, #6366f1)',
+            color: '#fff',
+            border: 'none',
+            borderRadius: '50px',
+            padding: '0.75rem 1.25rem',
+            fontWeight: 700,
+            fontSize: '0.875rem',
+            cursor: 'pointer',
+            boxShadow: '0 8px 25px rgba(168, 85, 247, 0.45), 0 0 15px rgba(99, 102, 241, 0.3)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.5rem',
+            zIndex: 999,
+            transition: 'var(--transition-smooth)'
+          }}
+          title="Open FairBot AI Chat"
+        >
+          <Bot size={18} />
+          <span>Ask FairBot</span>
+          <span style={{
+            background: 'rgba(255,255,255,0.25)',
+            fontSize: '0.65rem',
+            padding: '2px 6px',
+            borderRadius: '10px'
+          }}>
+            AI
+          </span>
+        </button>
       )}
 
     </div>

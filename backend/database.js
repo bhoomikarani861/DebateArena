@@ -148,6 +148,19 @@ export async function initDb() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
     );
+
+    -- In-app Group Chat Messages & FairBot (#16)
+    CREATE TABLE IF NOT EXISTS group_messages (
+      id TEXT PRIMARY KEY,
+      group_id TEXT NOT NULL,
+      user_id TEXT,
+      sender_name TEXT NOT NULL,
+      content TEXT NOT NULL,
+      is_bot INTEGER DEFAULT 0,
+      tagged_expense_id TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+    );
   `);
   
   // Add status column to settlements_history for anti-fraud confirmation workflow

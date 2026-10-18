@@ -31,13 +31,21 @@ This project is fully self-contained and engineered to serve as a high-quality f
 - **Visual Cash Flow Graph**: Custom-draws an interactive SVG network map of nodes (members) and arrows showing cash transfers.
 - **Category Breakdown Chart**: Built using responsive React SVGs (no bulky charting packages) to display spending shares.
 
+### 6. In-App Group Communication Hub & FairBot AI Assistant
+- **Real-Time Group Chatroom**: Powered by Socket.IO WebSockets so group members can discuss bills, plan trips, and tag specific expenses without leaving the application.
+- **FairBot Intelligent Assistant**: Summoned via `@FairBot` or instant prompt chips (`Who owes what?`, `Trip summary`, `Category breakdown`, `Check fairness`, `Top spender`, `Split calculator`). FairBot analyzes the live group financial database and delivers real-time contextual advice.
+
+### 7. Official Trip Expense & Settlement Reports (PDF / CSV)
+- **Printable A4 / Letter PDF Statement**: Generates an executive-ready expense report complete with KPI metric cards, member balance tables, min-cash-flow payment instructions, chronological expense ledgers, and formal sign-off verification signature blocks.
+- **RFC-4180 Excel-Ready CSV Export**: Instant one-click spreadsheet download with UTF-8 BOM encoding for full compatibility with Microsoft Excel, Google Sheets, and accounting software.
+
 ---
 
 ## 🛠️ Technology Stack & Architecture
 
-- **Frontend**: React.js, Vite, Lucide React (Icons).
-- **Styling**: Premium, responsive Glassmorphic Dark UI styled using custom Vanilla CSS (`index.css`) with micro-animations.
-- **Backend**: Node.js, Express.js (REST API, ES Modules).
+- **Frontend**: React.js, Vite, Lucide React (Icons), Socket.io-client.
+- **Styling**: Premium, responsive Glassmorphic Dark UI styled using custom Vanilla CSS (`index.css`) with micro-animations & `@media print` layout.
+- **Backend**: Node.js, Express.js (REST API, ES Modules), Socket.IO WebSockets.
 - **Database**: SQLite (Promise-based asynchronous driver). 
   - *Why SQLite?* It is completely self-contained in a local file (`database.sqlite`), requiring **zero installation or setup** for local evaluators, while still supporting full relational schemas, foreign-key cascades, and ACID transactions.
 
@@ -47,23 +55,35 @@ This project is fully self-contained and engineered to serve as a high-quality f
 
 ```
 ├── backend/
-│   ├── database.js          # SQLite connection and schema creation
+│   ├── botService.js        # FairBot intelligent NLP financial response engine
+│   ├── database.js          # SQLite connection, schema creation, migrations
 │   ├── database.sqlite      # Local SQLite database file (ignored in git)
 │   ├── debtSimplifier.js    # Greedy Min-Cash-Flow algorithm logic
 │   ├── fairnessCheck.js     # Duplicate, outlier, and overcharge check rules
-│   ├── server.js            # Express routing, transactions, and REST endpoints
-│   ├── package.json         # Backend dependencies (express, cors, sqlite3)
+│   ├── server.js            # Express routing, transactions, WebSockets, REST endpoints
+│   ├── package.json         # Backend dependencies (express, socket.io, sqlite3)
 │   └── tests/
-│       └── test_logic.js    # Automated logic test runner (17 assertions)
+│       └── test_logic.js    # Automated logic test runner (32 assertions)
 ├── frontend/
 │   ├── index.html           # Main HTML entry point
 │   ├── vite.config.js       # Vite configuration
-│   ├── package.json         # React + Vite dependencies (lucide-react)
+│   ├── package.json         # React + Vite dependencies (lucide-react, socket.io-client)
 │   └── src/
 │       ├── api.js           # API request wrappers connecting to backend
-│       ├── index.css        # Premium custom CSS system & animations
+│       ├── index.css        # Premium custom CSS system, animations, & print rules
 │       ├── main.jsx         # React initialization
-│       └── App.jsx          # React state, views, SVG graphs, and modals
+│       ├── useSocket.js     # Real-time WebSocket room subscription hook
+│       ├── App.jsx          # React state, views, SVG graphs, tabs, and modals
+│       └── components/
+│           ├── GroupChat.jsx        # In-app chatroom with FairBot assistant
+│           ├── TripReportModal.jsx  # Printable PDF report & CSV export modal
+│           ├── AnalyticsDashboard.jsx
+│           ├── CommentThread.jsx
+│           ├── ExpenseFilters.jsx
+│           ├── ExpenseTemplates.jsx
+│           ├── GroupSettings.jsx
+│           ├── Navbar.jsx
+│           └── NotificationPanel.jsx
 └── README.md
 ```
 

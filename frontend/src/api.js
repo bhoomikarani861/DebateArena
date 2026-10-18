@@ -486,3 +486,45 @@ export async function fetchCurrencies() {
   }
   return response.json();
 }
+
+// --- GROUP MESSAGES & IN-APP CHAT WITH FAIRBOT (#16) ---
+
+export async function fetchGroupMessages(groupId) {
+  const response = await fetch(`${API_BASE_URL}/groups/${groupId}/messages`, {
+    headers: getHeaders(null)
+  });
+  if (!response.ok) {
+    throw new Error('Failed to fetch group messages');
+  }
+  return response.json();
+}
+
+export async function sendGroupMessage(groupId, data) {
+  const response = await fetch(`${API_BASE_URL}/groups/${groupId}/messages`, {
+    method: 'POST',
+    headers: getHeaders(),
+    body: JSON.stringify(data),
+  });
+  if (!response.ok) {
+    const err = await response.json();
+    throw new Error(err.error || 'Failed to send message');
+  }
+  return response.json();
+}
+
+export async function deleteGroupMessage(groupId, messageId) {
+  const response = await fetch(`${API_BASE_URL}/groups/${groupId}/messages/${messageId}`, {
+    method: 'DELETE',
+    headers: getHeaders(null)
+  });
+  if (!response.ok) {
+    throw new Error('Failed to delete message');
+  }
+  return response.json();
+}
+
+// --- TRIP REPORT CSV EXPORT URL (#17) ---
+
+export function getGroupCsvExportUrl(groupId) {
+  return `${API_BASE_URL}/groups/${groupId}/export/csv`;
+}

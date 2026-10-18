@@ -1,5 +1,6 @@
 import { simplifyDebts } from '../debtSimplifier.js';
 import { runFairnessCheck } from '../fairnessCheck.js';
+import { shouldTriggerBot, generateBotResponse } from '../botService.js';
 
 console.log('========================================');
 console.log('RUNNING LOGIC TESTS FOR SMART EXPENSE SPLITTER');
@@ -270,6 +271,71 @@ try {
   
   assert(!!disputeAlert, 'Should detect payment dispute in fairness check');
   assert(disputeAlert && disputeAlert.severity === 'danger', 'Dispute alert should have danger severity');
+} catch (e) {
+  console.error(e);
+  failCount++;
+}
+
+// ----------------------------------------------------
+// TEST 9: FairBot Trigger Recognition
+// ----------------------------------------------------
+try {
+  assert(shouldTriggerBot('@fairbot who owes what?'), 'Should trigger bot on @fairbot mention');
+  assert(shouldTriggerBot('@bot trip summary'), 'Should trigger bot on @bot mention');
+  assert(shouldTriggerBot('/ask how much did we spend?'), 'Should trigger bot on /ask command');
+  assert(shouldTriggerBot('who owes who?'), 'Should trigger bot on natural financial question');
+  assert(shouldTriggerBot('split 1500 between 3'), 'Should trigger bot on split command');
+  assert(!shouldTriggerBot('hey guys where should we go tomorrow?'), 'Should NOT trigger bot on normal friend chat');
+  assert(shouldTriggerBot('hey guys', true), 'Should trigger bot when isExplicit=true');
+} catch (e) {
+  console.error(e);
+  failCount++;
+}
+
+// ----------------------------------------------------
+// TEST 10: FairBot Contextual Financial Response
+// ----------------------------------------------------
+try {
+  const mockDb = {
+    get: async (query, params) => {
+      if (query.includes('FROM groups')) {
+        return { id: 'g1', name: 'Goa Trip 2026', description: 'Beach vacation' };
+      }
+      return null;
+    },
+    all: async (query, params) => {
+      if (query.includes('FROM members')) {
+        return [{ id: 'm1', name: 'Alice' }, { id: 'm2', name: 'Bob' }, { id: 'm3', name: 'Charlie' }];
+      }
+      if (query.includes('FROM expenses')) {
+        return [
+          { id: 'e1', description: 'Hotel Stay', amount: 3000, category: 'Stay', paid_by_member_id: 'm1', date: '2026-03-01' },
+          { id: 'e2', description: 'Seafood Dinner', amount: 1500, category: 'Food', paid_by_member_id: 'm2', date: '2026-03-02' }
+        ];
+      }
+      if (query.includes('FROM expense_splits')) {
+        return [
+          { expense_id: 'e1', member_id: 'm1', amount: 1000 },
+          { expense_id: 'e1', member_id: 'm2', amount: 1000 },
+          { expense_id: 'e1', member_id: 'm3', amount: 1000 },
+          { expense_id: 'e2', member_id: 'm1', amount: 500 },
+          { expense_id: 'e2', member_id: 'm2', amount: 500 },
+          { expense_id: 'e2', member_id: 'm3', amount: 500 }
+        ];
+      }
+      return [];
+    }
+  };
+
+  const response1 = await generateBotResponse(mockDb, 'g1', '@fairbot who owes what?', { name: 'Alice' });
+  assert(response1.includes('Recommended Min-Cash-Flow Settlements'), 'FairBot response should contain settlement recommendation');
+  assert(response1.includes('Charlie'), 'FairBot response should mention debtor Charlie');
+
+  const response2 = await generateBotResponse(mockDb, 'g1', 'trip summary', { name: 'Bob' });
+  assert(response2.includes('₹4500.00'), 'FairBot should accurately calculate total spending (₹4500.00)');
+
+  const response3 = await generateBotResponse(mockDb, 'g1', 'split 1200 between 3', { name: 'Alice' });
+  assert(response3.includes('Each person pays: ₹400.00'), 'FairBot should evaluate quick split math (₹400.00 each)');
 } catch (e) {
   console.error(e);
   failCount++;
